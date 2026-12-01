@@ -529,3 +529,42 @@ function publicDashboardResponse(callback) {
   return ContentService.createTextOutput(callback + '(' + payload + ');')
     .setMimeType(ContentService.MimeType.JAVASCRIPT);
 }
+
+function paymentSheet_() {
+  return optionalTab('Monthly Payments', ['Month','Type','Amount','Recorded At']);
+}
+function statement_(month) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month < '2026-11' || month >= today().slice(0,7)) throw Error('Select a completed month from November 2026 onwards');
+  const data = monthData(month,true), t = data.totals;
+  const round = n => Math.round(n*100)/100;
+  const cash = round(t.pocketMoney+t.bonusCash), savings = round(t.totalSavings);
+  const rows = paymentSheet_().getDataRange().getValues().slice(1).filter(r => (r[0] instanceof Date ? Utilities.formatDate(r[0],ZONE,'yyyy-MM') : String(r[0])) === month);
+  const paid = type => round(rows.filter(r=>r[1]===type).reduce((n,r)=>n+Number(r[2]),0));
+  const cashPaid=paid('Cash'), savingsPaid=paid('Savings');
+  return {month, totals:t, cash,savings,cashPaid,savingsPaid,cashDue:round(Math.max(0,cash-cashPaid)),savingsDue:round(Math.max(0,savings-savingsPaid)),pending:data.entries.filter(e=>e.status==='Pending').length+data.bonusTasks.filter(e=>e.status==='Pending').length};
+}
+function apiStatements(pin) {
+  auth(pin);
+  const result=[], current=today().slice(0,7);
+  let year=2026, month=11;
+  while (true) {
+    const key=year+'-'+String(month).padStart(2,'0');
+    if(key>=current) break;
+    result.push(statement_(key));
+    if(++month===13){month=1;year++;}
+  }
+  return result.reverse();
+}
+function apiRecordPayment(pin,month,type) {
+  auth(pin);
+  if(!['Cash','Savings'].includes(type)) throw Error('Invalid payment type');
+  const lock=LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const s=statement_(month);
+    if(s.pending) throw Error('Resolve pending approvals first');
+    const amount=type==='Cash'?s.cashDue:s.savingsDue;
+    if(amount<=0) throw Error('Nothing outstanding');
+    paymentSheet_().appendRow([month,type,amount,new Date().toISOString()]);
+    return {success:true};
+  } finally {lock.releaseLock();}
+}
