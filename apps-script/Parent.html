@@ -195,7 +195,7 @@
     };
     function loadStatements() {
       el('statements').textContent = 'Loading statements…';
-      google.script.run.withSuccessHandler(renderStatements).withFailureHandler(e=>{fail(e);el('statements').textContent='Unable to load statements';}).apiStatements(el('pin').value);
+      google.script.run.withSuccessHandler(renderStatements).withFailureHandler(e=>{fail(e);el('statements').textContent='Unable to load statements: '+(e.message || String(e));}).apiStatements(el('pin').value);
     }
     function renderStatements(rows) {
       const area=el('statements'); area.textContent='';
