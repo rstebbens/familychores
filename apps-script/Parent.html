@@ -80,6 +80,7 @@
 
   <article><h2>James's leave days</h2><p>Leave does not reduce his monthly earning potential.</p><input type="date" id="leave-date"><button id="add-leave">Approve leave</button><button id="remove-leave">Remove leave</button><p id="leave-balance"></p><p id="leave-list"></p></article>
   <article><h2>Create bonus task</h2><input id="bonus-name" placeholder="e.g. Wash the car" maxlength="120"><input id="bonus-amount" type="number" min="0.01" max="100" step="0.01" placeholder="£"><button id="create-bonus">Add task</button><div id="bonus-review"></div></article>
+  <article><h2>Monthly statements</h2><p>Completed months from November 2026. Record payments only after cash is handed over or savings transferred.</p><button id="statements-load">View previous months</button><div id="statements"></div></article>
   <script>
     const el = id => document.getElementById(id);
     const now = new Date();
@@ -192,6 +193,31 @@
         el('bonus-name').value = ''; el('bonus-amount').value = ''; load();
       }).withFailureHandler(fail).apiCreateBonus(el('pin').value, el('bonus-name').value, el('bonus-amount').value);
     };
+    function loadStatements() {
+      el('statements').textContent = 'Loading statements…';
+      google.script.run.withSuccessHandler(renderStatements).withFailureHandler(e=>{fail(e);el('statements').textContent='Unable to load statements';}).apiStatements(el('pin').value);
+    }
+    function renderStatements(rows) {
+      const area=el('statements'); area.textContent='';
+      const money=n=>'£'+Number(n).toFixed(2);
+      const total=rows.reduce((n,r)=>n+r.cashDue+r.savingsDue,0);
+      const heading=document.createElement('h3'); heading.textContent='Total outstanding: '+money(total); area.appendChild(heading);
+      rows.forEach(r=>{
+        const section=document.createElement('section'); section.style.borderTop='1px solid #ddd'; section.style.padding='12px 0';
+        const title=document.createElement('h3'); title.textContent=r.month+' · '+r.totals.completionPercent+'% complete'; section.appendChild(title);
+        const lines=[['Pocket money',r.totals.pocketMoney],['Cash bonuses',r.totals.bonusCash],['Guaranteed savings',r.totals.guaranteedSavings],['Monthly savings bonus',r.totals.savingsBonus],['Extra savings bonuses',r.totals.bonusSavings],['Total earned',r.cash+r.savings],['Cash already paid',r.cashPaid],['Savings already paid',r.savingsPaid],['Cash outstanding',r.cashDue],['Savings outstanding',r.savingsDue],['Total outstanding',r.cashDue+r.savingsDue]];
+        lines.forEach(pair=>{const line=document.createElement('div');line.textContent=pair[0]+': '+money(pair[1]);section.appendChild(line);});
+        if(r.pending){const note=document.createElement('p');note.textContent=r.pending+' pending approvals. Resolve before recording payments.';section.appendChild(note);}
+        ['Cash','Savings'].forEach(type=>{
+          const due=type==='Cash'?r.cashDue:r.savingsDue;
+          const button=document.createElement('button');button.textContent='Mark '+type.toLowerCase()+' paid ('+money(due)+')';button.disabled=!!r.pending||due<=0;
+          button.onclick=()=>{if(!confirm('Confirm '+money(due)+' '+type.toLowerCase()+' has been paid for '+r.month+'?'))return;button.disabled=true;google.script.run.withSuccessHandler(loadStatements).withFailureHandler(e=>{fail(e);button.disabled=false;}).apiRecordPayment(el('pin').value,r.month,type);};
+          section.appendChild(button);
+        });area.appendChild(section);
+      });
+      if(!rows.length)area.appendChild(document.createTextNode('No completed months yet.'));
+    }
+    el('statements-load').onclick=loadStatements;
     el('load').onclick = load;
   </script>
 </body>
