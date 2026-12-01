@@ -50,6 +50,11 @@
     }
 
     .back:hover { background: #245779; }
+    dialog { border:0; border-radius:16px; padding:24px; width:min(360px,80vw); color:#173d59; box-shadow:0 12px 40px #0003; }
+    dialog::backdrop { background:#173d5980; }
+    dialog h2 { margin-top:0; }
+    #payment-value { font-size:32px; font-weight:bold; margin:12px 0; }
+    #payment-cancel { background:#e5edf2; color:#173d59; }
   </style>
 </head>
 
@@ -81,6 +86,7 @@
   <article><h2>James's leave days</h2><p>Leave does not reduce his monthly earning potential.</p><input type="date" id="leave-date"><button id="add-leave">Approve leave</button><button id="remove-leave">Remove leave</button><p id="leave-balance"></p><p id="leave-list"></p></article>
   <article><h2>Create bonus task</h2><input id="bonus-name" placeholder="e.g. Wash the car" maxlength="120"><input id="bonus-amount" type="number" min="0.01" max="100" step="0.01" placeholder="£"><button id="create-bonus">Add task</button><div id="bonus-review"></div></article>
   <article><h2>Monthly statements</h2><p>Completed months from November 2026. Record payments only after cash is handed over or savings transferred.</p><button id="statements-load">View previous months</button><div id="statements"></div></article>
+  <dialog id="payment-dialog"><h2 id="payment-title"></h2><p id="payment-month"></p><p id="payment-value"></p><p id="payment-question"></p><small>This will update his outstanding balance.</small><div><button id="payment-cancel" type="button">Cancel</button><button id="payment-confirm" type="button">Confirm payment</button></div></dialog>
   <script>
     const el = id => document.getElementById(id);
     const now = new Date();
@@ -90,11 +96,19 @@
       now.getFullYear() + '-' +
       String(now.getMonth() + 1).padStart(2, '0');
 
-    function fail(error) {
-      el('message').textContent = error.message || String(error);
+    function errorText(error) {
+      const message=error.message || String(error);
+      return /incorrect pin/i.test(message) ? 'Incorrect parent PIN. Please try again.' : message;
+    }
+    function fail(error) { el('message').textContent = errorText(error); }
+    function requirePin() {
+      if(el('pin').value.trim()) return true;
+      el('message').textContent='Please enter your parent PIN.';
+      el('pin').focus(); return false;
     }
 
     function load() {
+      if(!requirePin()) return;
       el('message').textContent = 'Loading…';
 
       google.script.run
@@ -194,8 +208,10 @@
       }).withFailureHandler(fail).apiCreateBonus(el('pin').value, el('bonus-name').value, el('bonus-amount').value);
     };
     function loadStatements() {
+      if(!requirePin()){el('statements').textContent='Please enter your parent PIN.';return;}
+      el('message').textContent='';
       el('statements').textContent = 'Loading statements…';
-      google.script.run.withSuccessHandler(renderStatements).withFailureHandler(e=>{fail(e);el('statements').textContent='Unable to load statements: '+(e.message || String(e));}).apiStatements(el('pin').value);
+      google.script.run.withSuccessHandler(renderStatements).withFailureHandler(e=>{fail(e);el('statements').textContent=errorText(e);}).apiStatements(el('pin').value);
     }
     function renderStatements(rows) {
       const area=el('statements'); area.textContent='';
@@ -211,7 +227,20 @@
         ['Cash','Savings'].forEach(type=>{
           const due=type==='Cash'?r.cashDue:r.savingsDue;
           const button=document.createElement('button');button.textContent='Mark '+type.toLowerCase()+' paid ('+money(due)+')';button.disabled=!!r.pending||due<=0;
-          button.onclick=()=>{if(!confirm('Confirm '+money(due)+' '+type.toLowerCase()+' has been paid for '+r.month+'?'))return;button.disabled=true;google.script.run.withSuccessHandler(loadStatements).withFailureHandler(e=>{fail(e);button.disabled=false;}).apiRecordPayment(el('pin').value,r.month,type);};
+          button.onclick=()=>{
+            if(!requirePin())return;
+            const dialog=el('payment-dialog');
+            el('payment-title').textContent='Confirm '+type.toLowerCase()+' payment';
+            el('payment-month').textContent=new Date(r.month+'-01T12:00:00').toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+            el('payment-value').textContent=money(due);
+            el('payment-question').textContent=type==='Savings'?"Have you transferred this amount into James's savings?":"Have you given James this amount in cash?";
+            el('payment-cancel').onclick=()=>dialog.close();
+            el('payment-confirm').onclick=()=>{
+              dialog.close();button.disabled=true;
+              google.script.run.withSuccessHandler(loadStatements).withFailureHandler(e=>{fail(e);button.disabled=false;}).apiRecordPayment(el('pin').value,r.month,type);
+            };
+            dialog.showModal();
+          };
           section.appendChild(button);
         });area.appendChild(section);
       });
